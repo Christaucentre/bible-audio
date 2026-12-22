@@ -11,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: plan (estimation seule), generer, indexer ou verifier
+        description: connexion (test du compartiment), plan (estimation seule), generer, indexer ou verifier
         type: choice
-        options: [plan, generer, indexer, verifier]
+        options: [connexion, plan, generer, indexer, verifier]
         default: plan
       langues:
         description: Langues séparées par des virgules (en,es,pt,de,it)
@@ -61,7 +61,7 @@ jobs:
           echo "$LIVRES" | grep -Eq '^(tout|[0-9A-Z]{3}(,[0-9A-Z]{3})*)$' || { echo "Livres refusés"; exit 1; }
           case "$BUDGET" in ''|*[!0-9]*) echo "Budget invalide"; exit 1;; esac
           [ "$BUDGET" -le 300 ] || { echo "Budget refusé : $BUDGET > 300"; exit 1; }
-          if [ "$MODE" = generer ] || [ "$MODE" = indexer ]; then
+          if [ "$MODE" = generer ] || [ "$MODE" = indexer ] || [ "$MODE" = connexion ]; then
             [ "$CONFIRMATION" = GENERER ] || { echo "Écriture refusée : confirmation « GENERER » absente."; exit 1; }
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,8 +71,18 @@ jobs:
         with:
           python-version: '3.13'
       - run: pip install --quiet boto3==1.45.7
+      - name: Test de connexion au compartiment
+        if: inputs.mode == 'connexion'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -o pipefail
+          python generateur/generer.py --mode connexion | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Plan
         id: plan
+        if: inputs.mode != 'connexion'
         env:
           MODE: ${{ inputs.mode }}
           LANGUES: ${{ inputs.langues }}
@@ -141,7 +151,7 @@ jobs:
   bilan:
     name: Index, contrôle et bilan
     needs: [plan, generer]
-    if: always() && needs.plan.result == 'success' && inputs.mode != 'plan'
+    if: always() && needs.plan.result == 'success' && inputs.mode != 'plan' && inputs.mode != 'connexion'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     environment: audio

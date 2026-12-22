@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Bible audio de Christ au Centre : génération des voix enregistrées en anglais, espagnol, portugais,
-allemand et italien, et envoi vers Cloudflare R2 (compartiment christaucentre-audio, juridiction UE).
+allemand et italien, et envoi vers Cloudflare R2 (compartiment christaucentre-audio-international, juridiction UE).
 
 Garde-fous :
   - le français n'est jamais traité : toute clé commençant par « fr/ » est refusée ;
@@ -17,6 +17,7 @@ Modes :
   generer    génère et envoie une tâche (--langue, --voix, --livres)
   indexer    assemble l'index des durées des livres terminés (les deux voix)
   verifier   contrôle les fichiers attendus et mesure le stockage total du compartiment
+  connexion  vérifie l'accès au compartiment : lecture de la liste et écriture d'un petit fichier témoin (_controle/connexion.json)
 """
 import argparse, hashlib, json, os, re, subprocess, sys, tempfile, time, urllib.request, wave
 from concurrent.futures import ThreadPoolExecutor
@@ -37,7 +38,7 @@ def octets_par_caractere(c):
 
 def args():
     a = argparse.ArgumentParser(description='Bible audio : cinq langues')
-    a.add_argument('--mode', choices=['plan', 'generer', 'indexer', 'verifier'], required=True)
+    a.add_argument('--mode', choices=['plan', 'generer', 'indexer', 'verifier', 'connexion'], required=True)
     a.add_argument('--langue', default='')
     a.add_argument('--voix', default='', help='identifiant de la voix (mode generer)')
     a.add_argument('--livres', default='tout', help='codes séparés par des virgules, ou « tout »')
@@ -66,7 +67,8 @@ def lister(s3, prefixe):
 
 
 def stockage_total(s3):
-    return sum(lister(s3, '').values())
+    """Stockage du compte pris en compte pour la gratuité : ce compartiment + les autres (valeur fixée dans la configuration)."""
+    return sum(lister(s3, '').values()) + CFG['r2'].get('stockage_autres_compartiments_octets', 0)
 
 
 def ecrire(s3, cle, corps=None, fichier=None, type_='application/json', cache='public, max-age=3600'):
@@ -281,6 +283,20 @@ def verifier(o):
     print(f'Opérations R2 de ce contrôle : {json.dumps(COMPTEUR)}')
 
 
+def connexion(o):
+    s3 = client_r2(); b = CFG['r2']['compartiment']
+    objets = lister(s3, '')
+    print(f'Compartiment {b} : accessible en lecture ({len(objets)} objet(s), {sum(objets.values())} octets).')
+    temoin = {'controle': 'connexion', 'date': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'compartiment': b}
+    ecrire(s3, '_controle/connexion.json', corps=json.dumps(temoin).encode(), cache='no-store')
+    relu = lire_json(s3, '_controle/connexion.json')
+    if relu != temoin: raise SystemExit('Échec : le fichier témoin relu ne correspond pas.')
+    print('Écriture et relecture du fichier témoin _controle/connexion.json : réussies.')
+    total = stockage_total(s3)
+    print(f'Stockage compté pour la gratuité (ce compartiment + Bible française) : {total / 1e9:.3f} Go ; plafond : {CFG["r2"]["plafond_octets"] / 1e9:.1f} Go.')
+    print(f'Opérations R2 : {json.dumps(COMPTEUR)}')
+
+
 if __name__ == '__main__':
     o = args()
-    {'plan': plan, 'generer': generer, 'indexer': indexer, 'verifier': verifier}[o.mode](o)
+    {'plan': plan, 'generer': generer, 'indexer': indexer, 'verifier': verifier, 'connexion': connexion}[o.mode](o)

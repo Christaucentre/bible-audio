@@ -29,4 +29,4 @@ Logiciels : Piper (piper-tts, GPL-3.0) et kokoro-onnx (MIT) sont installés à l
 
 ## Fichiers audio produits
 
-Publiés sur https://audio.christaucentre.com, avec le crédit des voix et des textes dans le lecteur et les mentions légales du site.
+Publiés sur christaucentre.com après validation par l’association (adresse de diffusion à définir), avec le crédit des voix et des textes dans le lecteur et les mentions légales du site.

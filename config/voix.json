@@ -9,9 +9,11 @@
   "niveau_cible_db": -16.5
  },
  "r2": {
-  "compartiment": "christaucentre-audio",
+  "compartiment": "christaucentre-audio-international",
   "plafond_octets": 9900000000,
-  "plafond_ecritures_par_travail": 12000
+  "plafond_ecritures_par_travail": 12000,
+  "stockage_autres_compartiments_octets": 2008170000,
+  "_note": "Compartiment dédié aux cinq langues (juridiction UE), distinct de celui de la Bible française (christaucentre-audio), jamais lu ni modifié ici. L'offre gratuite de 10 Go vaut pour tout le compte : le plafond compte aussi la Bible française (2 008 170 000 octets mesurés le 22/12/2026). À mettre à jour si d'autres compartiments du compte grossissent."
  },
  "livres_nt_lettres": [
   "ROM",

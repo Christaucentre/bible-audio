@@ -4,7 +4,7 @@ Génération des voix enregistrées de la Bible audio du site [christaucentre.co
 
 - **Textes** : les Bibles du site, extraites d'eBible.org, jamais modifiées (`textes/`).
 - **Voix** : deux par langue, une masculine et une féminine (`config/voix.json`), synthétisées avec Piper ou Kokoro.
-- **Fichiers** : un fichier AAC 28 kbit/s mono par verset et par voix, envoyé dans Cloudflare R2 (juridiction UE) et servi par https://audio.christaucentre.com.
+- **Fichiers** : un fichier AAC 28 kbit/s mono par verset et par voix, envoyé dans le compartiment Cloudflare R2 dédié christaucentre-audio-international (juridiction UE).
 - **Garde-fous** : lancement manuel avec confirmation, aucun fichier audio supprimé ni remplacé, plafond de stockage gratuit contrôlé, français refusé.
 
 ## Utilisation (administrateurs)
