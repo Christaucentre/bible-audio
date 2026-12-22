@@ -1,0 +1,8 @@
+# Versions essayées le 22/12/2026 (échantillons et essai sur Abdias)
+piper-tts==1.9.2
+kokoro-onnx==0.6.1
+onnxruntime==1.29.0
+espeakng-loader==0.2.4
+phonemizer==3.6.0
+numpy==2.5.3
+boto3==1.45.7

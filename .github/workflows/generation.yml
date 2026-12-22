@@ -1,0 +1,175 @@
+# Bible audio de Christ au Centre : génération des cinq langues (anglais, espagnol, portugais, allemand, italien).
+# Lancement MANUEL uniquement (« Run workflow »), par un administrateur du dépôt. Garde-fous :
+#  - confirmation « GENERER » exigée pour tout envoi vers R2 ; le français n'est jamais traité ;
+#  - secrets seulement dans l'environnement « audio » (approbation possible), jamais dans les journaux ;
+#  - aucune exécution sur proposition extérieure (pas de déclencheur pull_request) ; jeton GitHub en lecture seule ;
+#  - actions GitHub fixées à une empreinte précise ; paquets Python et modèles de voix à version et empreinte fixées ;
+#  - plafond de stockage R2 contrôlé avant le lancement et au début de chaque tâche ; aucun fichier audio supprimé ni remplacé.
+name: Bible audio – génération
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: plan (estimation seule), generer, indexer ou verifier
+        type: choice
+        options: [plan, generer, indexer, verifier]
+        default: plan
+      langues:
+        description: Langues séparées par des virgules (en,es,pt,de,it)
+        required: true
+        default: en,es,pt,de
+      livres:
+        description: Codes des livres (ex. OBA) ou « tout »
+        required: true
+        default: tout
+      budget_minutes:
+        description: Durée maximale d'une tâche, en minutes (300 au plus)
+        required: true
+        default: '270'
+      confirmation:
+        description: Écrire GENERER pour autoriser l'écriture dans R2
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bible-audio
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan et contrôle du stockage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: audio
+    outputs:
+      taches: ${{ steps.plan.outputs.taches }}
+    steps:
+      - name: Garde-fous
+        env:
+          MODE: ${{ inputs.mode }}
+          LANGUES: ${{ inputs.langues }}
+          LIVRES: ${{ inputs.livres }}
+          BUDGET: ${{ inputs.budget_minutes }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -eu
+          echo "$LANGUES" | grep -Eq '^(en|es|pt|de|it)(,(en|es|pt|de|it))*$' || { echo "Langues refusées : $LANGUES"; exit 1; }
+          echo "$LIVRES" | grep -Eq '^(tout|[0-9A-Z]{3}(,[0-9A-Z]{3})*)$' || { echo "Livres refusés"; exit 1; }
+          case "$BUDGET" in ''|*[!0-9]*) echo "Budget invalide"; exit 1;; esac
+          [ "$BUDGET" -le 300 ] || { echo "Budget refusé : $BUDGET > 300"; exit 1; }
+          if [ "$MODE" = generer ] || [ "$MODE" = indexer ]; then
+            [ "$CONFIRMATION" = GENERER ] || { echo "Écriture refusée : confirmation « GENERER » absente."; exit 1; }
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: pip install --quiet boto3==1.45.7
+      - name: Plan
+        id: plan
+        env:
+          MODE: ${{ inputs.mode }}
+          LANGUES: ${{ inputs.langues }}
+          LIVRES: ${{ inputs.livres }}
+          BUDGET: ${{ inputs.budget_minutes }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          OPT=""; [ "$MODE" = generer ] && OPT="--envoyer"
+          python generateur/generer.py --mode plan --langue "$LANGUES" --livres "$LIVRES" --budget-minutes "$BUDGET" $OPT > taches.json 2> plan.txt || { cat plan.txt; exit 1; }
+          cat plan.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "taches=$(cat taches.json)" >> "$GITHUB_OUTPUT"
+
+  generer:
+    name: ${{ matrix.langue }} · ${{ matrix.voix }} · ${{ matrix.livres }}
+    needs: plan
+    if: inputs.mode == 'generer'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    environment: audio
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.taches) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Outils (versions fixées) et ffmpeg
+        run: |
+          pip install --quiet -r requirements.txt
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Modèles de voix en cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bible-audio/modeles
+          key: modeles-${{ hashFiles('config/voix.json') }}
+      - name: Génération et envoi vers R2
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          LANGUE: ${{ matrix.langue }}
+          VOIX: ${{ matrix.voix }}
+          LIVRES: ${{ matrix.livres }}
+          BUDGET: ${{ inputs.budget_minutes }}
+          SORTIE: ${{ runner.temp }}/bible-audio
+        run: |
+          set -o pipefail
+          python generateur/generer.py --mode generer --langue "$LANGUE" --voix "$VOIX" --livres "$LIVRES" --budget-minutes "$BUDGET" --sortie "$SORTIE" --envoyer | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Compte des opérations R2
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compte-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/bible-audio/compte.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  bilan:
+    name: Index, contrôle et bilan
+    needs: [plan, generer]
+    if: always() && needs.plan.result == 'success' && inputs.mode != 'plan'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: audio
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: pip install --quiet boto3==1.45.7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.mode == 'generer'
+        with:
+          pattern: compte-*
+          path: comptes
+      - name: Index des durées, contrôle technique et stockage
+        env:
+          MODE: ${{ inputs.mode }}
+          LANGUES: ${{ inputs.langues }}
+          LIVRES: ${{ inputs.livres }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          if [ "$MODE" != verifier ]; then python generateur/generer.py --mode indexer --langue "$LANGUES" --livres "$LIVRES" | tee -a "$GITHUB_STEP_SUMMARY"; fi
+          python generateur/generer.py --mode verifier --langue "$LANGUES" --livres "$LIVRES" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ -d comptes ]; then
+            python -c "import json,glob;t={};[t.__setitem__(k,t.get(k,0)+v) for f in glob.glob('comptes/*/compte.json') for k,v in json.load(open(f))['operations'].items()];print('Opérations R2 des tâches :',t)" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
