@@ -193,11 +193,17 @@ def plan(o):
     print(f'{len(taches)} tâches, {round(sum(t["minutes"] for t in taches))} minutes estimées', file=sys.stderr)
     if o.envoyer:  # contrôle global avant de lancer des tâches en parallèle
         s3 = client_r2(); total = stockage_total(s3)
+        presents = set(lister(s3, ''))  # fichiers déjà dans le compartiment : jamais refaits, donc hors prévision
         prevu = 0
         for t in taches:
-            c = langue_cfg(t['langue']); codes = t['livres'].split(',')
-            prevu += sum(len(x) for livre in textes(c) if livre['code'] in codes for _, ps in passages(c, livre) for _, x in ps) * octets_par_caractere(c)
-        print(f'Stockage actuel {total / 1e9:.3f} Go + prévision maximale {prevu / 1e9:.3f} Go ; plafond {CFG["r2"]["plafond_octets"] / 1e9:.1f} Go', file=sys.stderr)
+            c = langue_cfg(t['langue']); codes = t['livres'].split(','); p = prefixe(t['langue'], c)
+            for livre in textes(c):
+                if livre['code'] not in codes: continue
+                for n, ps in passages(c, livre):
+                    for num, x in ps:
+                        if f"{p}/{livre['code']}/{n}/{num}-{t['voix']}.{CFG['audio']['extension']}" not in presents:
+                            prevu += len(x) * octets_par_caractere(c)
+        print(f'Stockage actuel {total / 1e9:.3f} Go + prévision maximale des fichiers manquants {prevu / 1e9:.3f} Go ; plafond {CFG["r2"]["plafond_octets"] / 1e9:.1f} Go', file=sys.stderr)
         if total + prevu > CFG['r2']['plafond_octets']: raise SystemExit('Refus : le plafond de stockage gratuit serait dépassé ; lancer moins de langues à la fois.')
 
 
