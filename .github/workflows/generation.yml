@@ -31,6 +31,10 @@ on:
         description: Mode remplacer seulement — clés R2 des fichiers à refaire, séparées par des virgules
         required: false
         default: ''
+      taille_max:
+        description: Mode remplacer seulement — ne remplacer que les fichiers de moins de N octets (vide = sans limite)
+        required: false
+        default: ''
       confirmation:
         description: Écrire GENERER pour autoriser l'écriture dans R2 (REMPLACER pour le mode remplacer)
         required: false
@@ -90,6 +94,7 @@ jobs:
         if: inputs.mode == 'remplacer'
         env:
           CLES: ${{ inputs.cles }}
+          TAILLE_MAX: ${{ inputs.taille_max }}
           CONFIRMATION: ${{ inputs.confirmation }}
           SEULEMENT_PETITS: oui
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
