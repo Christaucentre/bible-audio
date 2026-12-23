@@ -61,7 +61,16 @@
      "Third"
     ]
    },
-   "regles_lecture": [],
+   "regles_lecture": [
+    [
+     "\\bGOD\\b",
+     "God"
+    ],
+    [
+     "\\bLORD\\b",
+     "Lord"
+    ]
+   ],
    "voix": [
     {
      "id": "john",
@@ -92,7 +101,8 @@
      "attribution": "Piper, voix Kristin (LibriVox, domaine public)"
     }
    ],
-   "octets_par_caractere_28k": 226
+   "octets_par_caractere_28k": 226,
+   "_note_regles": "Lecture seulement (validé par le président le 23/12/2026) : « GOD » et « LORD » écrits en capitales dans la World English Bible sont lus « God » et « Lord » ; sans cette règle, la voix John épelle « G.O.D. ». Aucun autre mot en capitales n'est concerné ; le texte affiché n'est pas modifié."
   },
   "es": {
    "edition": "rv1909",

@@ -17,6 +17,7 @@ Modes :
   generer    génère et envoie une tâche (--langue, --voix, --livres)
   indexer    assemble l'index des durées des livres terminés (les deux voix)
   verifier   contrôle les fichiers attendus et mesure le stockage total du compartiment
+  remplacer  régénère et remplace des fichiers audio précis (--cles), avec la confirmation REMPLACER ; jamais en français
   connexion  vérifie l'accès au compartiment : lecture de la liste et écriture d'un petit fichier témoin (_controle/connexion.json)
 """
 import argparse, hashlib, json, os, re, subprocess, sys, tempfile, time, urllib.request, wave
@@ -38,12 +39,13 @@ def octets_par_caractere(c):
 
 def args():
     a = argparse.ArgumentParser(description='Bible audio : cinq langues')
-    a.add_argument('--mode', choices=['plan', 'generer', 'indexer', 'verifier', 'connexion'], required=True)
+    a.add_argument('--mode', choices=['plan', 'generer', 'indexer', 'verifier', 'connexion', 'remplacer'], required=True)
     a.add_argument('--langue', default='')
     a.add_argument('--voix', default='', help='identifiant de la voix (mode generer)')
     a.add_argument('--livres', default='tout', help='codes séparés par des virgules, ou « tout »')
     a.add_argument('--budget-minutes', type=float, default=270)
     a.add_argument('--envoyer', action='store_true', help='envoyer vers R2 (sinon essai local)')
+    a.add_argument('--cles', default='', help='mode remplacer : clés R2 séparées par des virgules')
     a.add_argument('--sortie', default=os.path.join(tempfile.gettempdir(), 'bible-audio'))
     return a.parse_args()
 
@@ -287,6 +289,36 @@ def verifier(o):
     print(f'Opérations R2 de ce contrôle : {json.dumps(COMPTEUR)}')
 
 
+def remplacer(o):
+    """Remplacement ciblé, autorisé fichier par fichier : la clé doit exister et correspondre à un verset connu."""
+    if os.environ.get('CONFIRMATION') != 'REMPLACER': raise SystemExit('Refus : confirmation « REMPLACER » absente.')
+    cles = [k.strip() for k in o.cles.split(',') if k.strip()]
+    if not cles or len(cles) > 50: raise SystemExit('Indiquer de 1 à 50 clés.')
+    for cle in cles:  # contrôle de toutes les clés avant tout accès à R2
+        if cle.startswith('fr/'): raise SystemExit(f'Refus : la Bible française n’est jamais modifiée ({cle}).')
+        langue_cfg(cle.split('/')[0])
+    s3 = client_r2(); a = CFG['audio']
+    for cle in cles:
+        m = re.fullmatch(r'([a-z]{2})/([a-z0-9]+)/([0-9A-Z]{3})/(\d+)/(\d+)-([a-z_]+)\.m4a', cle)
+        if not m: raise SystemExit(f'Clé refusée : {cle}')
+        l, ed, code, n, num, vid = m.groups(); c = langue_cfg(l)
+        if ed != c['edition']: raise SystemExit(f'Édition inconnue : {cle}')
+        v = next((x for x in c['voix'] if x['id'] == vid), None)
+        livre = next((x for x in textes(c) if x['code'] == code), None)
+        texte = dict(next((ps for ch, ps in passages(c, livre) if ch == n), [])).get(int(num)) if v and livre else None
+        if texte is None: raise SystemExit(f'Verset inconnu : {cle}')
+        if cle not in lister(s3, cle): raise SystemExit(f'Fichier absent, rien à remplacer : {cle}')
+        local = os.path.join(o.sortie, cle); os.makedirs(os.path.dirname(local), exist_ok=True)
+        duree = Moteur(v, os.path.join(o.sortie, 'modeles')).wav(lecture(c, texte), local + '.wav')
+        encoder(local + '.wav', local, v['gain_db'], debit(c))
+        ecrire(s3, cle, fichier=local, type_=a['type'], cache=a['cache'])
+        cle_d = f"{prefixe(l, c)}/{code}/durees-{vid}.json"
+        d = lire_json(s3, cle_d) or {}; d[f'{n}:{num}'] = duree
+        ecrire(s3, cle_d, corps=json.dumps(d).encode())
+        print(f'Remplacé : {cle} ({duree} s), texte lu : {lecture(c, texte)[:160]}')
+    print(f'Opérations R2 : {json.dumps(COMPTEUR)}')
+
+
 def connexion(o):
     s3 = client_r2(); b = CFG['r2']['compartiment']
     objets = lister(s3, '')
@@ -303,4 +335,4 @@ def connexion(o):
 
 if __name__ == '__main__':
     o = args()
-    {'plan': plan, 'generer': generer, 'indexer': indexer, 'verifier': verifier, 'connexion': connexion}[o.mode](o)
+    {'plan': plan, 'generer': generer, 'indexer': indexer, 'verifier': verifier, 'connexion': connexion, 'remplacer': remplacer}[o.mode](o)

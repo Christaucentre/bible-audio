@@ -11,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: connexion (test du compartiment), plan (estimation seule), generer, indexer, verifier ou controle (écoute automatique, lecture seule)
+        description: connexion (test du compartiment), plan (estimation seule), generer, indexer, verifier controle (écoute automatique, lecture seule) ou remplacer (fichiers précis)
         type: choice
-        options: [connexion, plan, generer, indexer, verifier, controle]
+        options: [connexion, plan, generer, indexer, verifier, controle, remplacer]
         default: plan
       langues:
         description: Langues séparées par des virgules (en,es,pt,de,it)
@@ -27,8 +27,12 @@ on:
         description: Durée maximale d'une tâche, en minutes (300 au plus)
         required: true
         default: '270'
+      cles:
+        description: Mode remplacer seulement — clés R2 des fichiers à refaire, séparées par des virgules
+        required: false
+        default: ''
       confirmation:
-        description: Écrire GENERER pour autoriser l'écriture dans R2
+        description: Écrire GENERER pour autoriser l'écriture dans R2 (REMPLACER pour le mode remplacer)
         required: false
         default: ''
 
@@ -61,7 +65,9 @@ jobs:
           echo "$LIVRES" | grep -Eq '^(tout|[0-9A-Z]{3}(,[0-9A-Z]{3})*)$' || { echo "Livres refusés"; exit 1; }
           case "$BUDGET" in ''|*[!0-9]*) echo "Budget invalide"; exit 1;; esac
           [ "$BUDGET" -le 300 ] || { echo "Budget refusé : $BUDGET > 300"; exit 1; }
-          if [ "$MODE" = generer ] || [ "$MODE" = indexer ] || [ "$MODE" = connexion ]; then
+          if [ "$MODE" = remplacer ]; then
+            [ "$CONFIRMATION" = REMPLACER ] || { echo "Remplacement refusé : confirmation « REMPLACER » absente."; exit 1; }
+          elif [ "$MODE" = generer ] || [ "$MODE" = indexer ] || [ "$MODE" = connexion ]; then
             [ "$CONFIRMATION" = GENERER ] || { echo "Écriture refusée : confirmation « GENERER » absente."; exit 1; }
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -80,9 +86,23 @@ jobs:
         run: |
           set -o pipefail
           python generateur/generer.py --mode connexion | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Remplacement ciblé
+        if: inputs.mode == 'remplacer'
+        env:
+          CLES: ${{ inputs.cles }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          SORTIE: ${{ runner.temp }}/bible-audio
+        run: |
+          set -o pipefail
+          echo "$CLES" | grep -Eq '^[a-z]{2}/[a-z0-9]+/[0-9A-Z]{3}/[0-9]+/[0-9]+-[a-z_]+\.m4a(,[a-z]{2}/[a-z0-9]+/[0-9A-Z]{3}/[0-9]+/[0-9]+-[a-z_]+\.m4a)*$' || { echo "Clés refusées"; exit 1; }
+          pip install --quiet -r requirements.txt && sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          python generateur/generer.py --mode remplacer --cles "$CLES" --sortie "$SORTIE" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Plan
         id: plan
-        if: inputs.mode != 'connexion' && inputs.mode != 'controle'
+        if: inputs.mode != 'connexion' && inputs.mode != 'controle' && inputs.mode != 'remplacer'
         env:
           MODE: ${{ inputs.mode }}
           LANGUES: ${{ inputs.langues }}
