@@ -151,6 +151,10 @@ class Moteur:
                                telecharger(k['voix'], os.path.join(dossier, 'voices-v1.0.bin'), k['sha256_voix']))
 
     def wav(self, texte, chemin):
+        if not re.search(r'\w', texte):  # verset vide dans l'édition (verset omis) : 0,3 s de silence, pour que chaque clé existe
+            with wave.open(chemin, 'wb') as w:
+                w.setnchannels(1); w.setsampwidth(2); w.setframerate(22050); w.writeframes(b'\x00\x00' * 6615)
+            return 0.3
         if self.v['moteur'] == 'piper':
             with wave.open(chemin, 'wb') as w: self.voix.synthesize_wav(texte, w)
         else:
@@ -220,29 +224,47 @@ def generer(o):
         deja = lister(s3, f"{p}/{livre['code']}/") if s3 else {}
         cle_durees = f"{p}/{livre['code']}/durees-{v['id']}.json"
         durees = (lire_json(s3, cle_durees) if s3 and cle_durees in deja else None) or {}
-        envois = []
-        for n, ps in passages(c, livre):
-            for num, texte in ps:
-                cle = f"{p}/{livre['code']}/{n}/{num}-{v['id']}.{a['extension']}"
-                if cle in deja: continue
-                if (time.time() - debut) / 60 > o.budget_minutes: arret = True; break
-                local = os.path.join(o.sortie, cle); os.makedirs(os.path.dirname(local), exist_ok=True)
-                durees[f'{n}:{num}'] = moteur.wav(lecture(c, texte), local + '.wav')
-                encoder(local + '.wav', local, v['gain_db'], debit(c)); os.remove(local + '.wav')
-                if s3:
-                    def envoyer(local=local, cle=cle):
-                        ecrire(s3, cle, fichier=local, type_=a['type'], cache=a['cache']); os.remove(local)
-                    envois.append(pool.submit(envoyer)); envoyes += 1
-            if arret: break
-        for f in envois: f.result()
-        if s3 and durees: ecrire(s3, cle_durees, corps=json.dumps(durees).encode())
-        elif not s3: json.dump(durees, open(os.path.join(o.sortie, p, livre['code'], f"durees-{v['id']}.json"), 'w'))
+        avant = dict(durees); nouvelles, envois = {}, []
+        try:
+            for n, ps in passages(c, livre):
+                for num, texte in ps:
+                    cle = f"{p}/{livre['code']}/{n}/{num}-{v['id']}.{a['extension']}"
+                    if cle in deja: continue
+                    if (time.time() - debut) / 60 > o.budget_minutes: arret = True; break
+                    local = os.path.join(o.sortie, cle); os.makedirs(os.path.dirname(local), exist_ok=True)
+                    d = moteur.wav(lecture(c, texte), local + '.wav')
+                    encoder(local + '.wav', local, v['gain_db'], debit(c)); os.remove(local + '.wav')
+                    if s3:
+                        def envoyer(local=local, cle=cle):
+                            ecrire(s3, cle, fichier=local, type_=a['type'], cache=a['cache']); os.remove(local)
+                        envois.append((f'{n}:{num}', d, pool.submit(envoyer))); envoyes += 1
+                    else:
+                        nouvelles[f'{n}:{num}'] = d
+                if arret: break
+        finally:
+            # les durées ne sont gardées que pour les fichiers réellement envoyés, même en cas d'arrêt sur erreur
+            erreur = None
+            for k, d, f in envois:
+                try: f.result(); nouvelles[k] = d
+                except BaseException as e: erreur = erreur or e
+            durees = {**avant, **nouvelles}
+            if s3 and nouvelles: ecrire(s3, cle_durees, corps=json.dumps(durees).encode())
+            elif not s3 and nouvelles: json.dump(durees, open(os.path.join(o.sortie, p, livre['code'], f"durees-{v['id']}.json"), 'w'))
+        if erreur: raise erreur
         print(f"{livre['code']} {'interrompu' if arret else 'terminé'} · {round((time.time() - debut) / 60, 1)} min", flush=True)
         if arret: print(f'Budget de {o.budget_minutes} min atteint : reprise au prochain lancement.'); break
     if pool: pool.shutdown()
     print(f'Fichiers envoyés : {envoyes} · durée : {round((time.time() - debut) / 60, 1)} min · opérations R2 : {json.dumps(COMPTEUR)}')
     json.dump({'langue': o.langue, 'voix': o.voix, 'livres': o.livres, 'envoyes': envoyes, 'operations': COMPTEUR, 'interrompu': arret},
               open(os.path.join(o.sortie, 'compte.json'), 'w'))
+
+
+def mesurer(s3, cle):
+    f = os.path.join(tempfile.gettempdir(), 'mesure.m4a')
+    COMPTEUR['lectures'] += 1
+    s3.download_file(CFG['r2']['compartiment'], cle, f)
+    r = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f], capture_output=True, text=True, check=True)
+    return round(float(r.stdout.strip()), 2)
 
 
 def indexer(o):
@@ -259,14 +281,16 @@ def indexer(o):
             d = {x: lire_json(s3, f"{p}/{livre['code']}/durees-{x}.json") or {} for x in ids}
             index = {'langue': l, 'edition': c['edition'], 'livre': livre['code'],
                      'voix': {v['id']: {'nom': v['nom'], 'genre': v['genre'], 'licence': v['licence']} for v in c['voix']}, 'chapitres': {}}
-            manque = 0
+            manque = mesure = 0
             for n, num, x in attendu:
                 ch = index['chapitres'].setdefault(n, {'annonce': {}, 'versets': {}})
                 val = d[x].get(f'{n}:{num}')
-                if val is None: manque += 1; continue
+                if val is None:  # durée perdue (tâche arrêtée en cours de livre) : mesurée sur le fichier de R2
+                    try: val = mesurer(s3, f"{p}/{livre['code']}/{n}/{num}-{x}.m4a"); mesure += 1
+                    except Exception: manque += 1; continue
                 (ch['annonce'] if num == 0 else ch['versets'].setdefault(str(num), {}))[x] = val
             ecrire(s3, f"{p}/{livre['code']}/index.json", corps=json.dumps(index, ensure_ascii=False).encode())
-            print(f'{l} {livre["code"]} : index écrit' + (f' ({manque} durées manquantes)' if manque else '') + '.')
+            print(f'{l} {livre["code"]} : index écrit' + (f' ({mesure} durées mesurées sur R2)' if mesure else '') + (f' ({manque} durées manquantes)' if manque else '') + '.')
     print(f'Opérations R2 : {json.dumps(COMPTEUR)}')
 
 
@@ -279,7 +303,7 @@ def verifier(o):
             if o.livres != 'tout' and livre['code'] not in o.livres.split(','): continue
             objets = lister(s3, f"{p}/{livre['code']}/")
             att = {f"{p}/{livre['code']}/{n}/{num}-{x}.m4a" for n, ps in passages(c, livre) for num, _ in ps for x in ids}
-            pres = att & set(objets); petits = [k for k in pres if objets[k] < 1500]
+            pres = att & set(objets); petits = [k for k in pres if objets[k] < 600]  # un verset vide (0,3 s de silence) pèse environ 900 octets
             etat = 'conforme' if len(pres) == len(att) and not petits else ('à compléter' if pres else 'non commencé')
             if petits: etat += f' ({len(petits)} fichier(s) anormalement petit(s))'
             print(f"| {l} | {livre['code']} | {len(pres)} / {len(att)} | {etat} |")
