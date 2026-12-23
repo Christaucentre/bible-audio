@@ -52,7 +52,11 @@ def args():
 def client_r2():
     import boto3
     from botocore.config import Config
-    compte = os.environ['CLOUDFLARE_ACCOUNT_ID']
+    manquants = [n for n in ('CLOUDFLARE_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY') if not os.environ.get(n, '').strip()]
+    if manquants:
+        raise SystemExit('Secret(s) absent(s) ou vide(s) dans l’environnement GitHub « audio » : ' + ', '.join(manquants)
+                         + '. Vérifier le nom exact dans Settings › Environments › audio › Environment secrets.')
+    compte = os.environ['CLOUDFLARE_ACCOUNT_ID'].strip()
     return boto3.client('s3', endpoint_url=f'https://{compte}.eu.r2.cloudflarestorage.com',  # juridiction UE obligatoire
                         aws_access_key_id=os.environ['R2_ACCESS_KEY_ID'], aws_secret_access_key=os.environ['R2_SECRET_ACCESS_KEY'],
                         region_name='auto', config=Config(retries={'max_attempts': 5, 'mode': 'standard'}))
