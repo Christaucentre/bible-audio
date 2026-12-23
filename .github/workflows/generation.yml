@@ -11,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: connexion (test du compartiment), plan (estimation seule), generer, indexer ou verifier
+        description: connexion (test du compartiment), plan (estimation seule), generer, indexer, verifier ou controle (écoute automatique, lecture seule)
         type: choice
-        options: [connexion, plan, generer, indexer, verifier]
+        options: [connexion, plan, generer, indexer, verifier, controle]
         default: plan
       langues:
         description: Langues séparées par des virgules (en,es,pt,de,it)
@@ -82,7 +82,7 @@ jobs:
           python generateur/generer.py --mode connexion | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Plan
         id: plan
-        if: inputs.mode != 'connexion'
+        if: inputs.mode != 'connexion' && inputs.mode != 'controle'
         env:
           MODE: ${{ inputs.mode }}
           LANGUES: ${{ inputs.langues }}
@@ -151,7 +151,7 @@ jobs:
   bilan:
     name: Index, contrôle et bilan
     needs: [plan, generer]
-    if: always() && needs.plan.result == 'success' && inputs.mode != 'plan' && inputs.mode != 'connexion'
+    if: always() && needs.plan.result == 'success' && inputs.mode != 'plan' && inputs.mode != 'connexion' && inputs.mode != 'controle'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     environment: audio
@@ -183,3 +183,30 @@ jobs:
           if [ -d comptes ]; then
             python -c "import json,glob;t={};[t.__setitem__(k,t.get(k,0)+v) for f in glob.glob('comptes/*/compte.json') for k,v in json.load(open(f))['operations'].items()];print('Opérations R2 des tâches :',t)" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
+
+  controle:
+    name: Contrôle audio (lecture seule)
+    needs: plan
+    if: inputs.mode == 'controle'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: audio
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Outils
+        run: |
+          pip install --quiet boto3==1.45.7 numpy==2.5.3 faster-whisper==1.2.1
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Écoute automatique et mesures
+        env:
+          LANGUES: ${{ inputs.langues }}
+          LIVRES: ${{ inputs.livres }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: python generateur/controle_audio.py --langue "$LANGUES" --livres "$LIVRES"
