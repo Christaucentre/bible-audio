@@ -337,7 +337,10 @@ def remplacer(o):
         livre = next((x for x in textes(c) if x['code'] == code), None)
         texte = dict(next((ps for ch, ps in passages(c, livre) if ch == n), [])).get(int(num)) if v and livre else None
         if texte is None: raise SystemExit(f'Verset inconnu : {cle}')
-        if cle not in lister(s3, cle): raise SystemExit(f'Fichier absent, rien à remplacer : {cle}')
+        objet = lister(s3, cle)
+        if cle not in objet: raise SystemExit(f'Fichier absent, rien à remplacer : {cle}')
+        if os.environ.get('SEULEMENT_PETITS') == 'oui' and objet[cle] >= 600:
+            print(f'Ignoré (fichier normal de {objet[cle]} octets, non remplacé) : {cle}'); continue
         local = os.path.join(o.sortie, cle); os.makedirs(os.path.dirname(local), exist_ok=True)
         duree = Moteur(v, os.path.join(o.sortie, 'modeles')).wav(lecture(c, texte), local + '.wav')
         encoder(local + '.wav', local, v['gain_db'], debit(c))
