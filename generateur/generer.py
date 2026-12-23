@@ -323,7 +323,7 @@ def remplacer(o):
     """Remplacement ciblé, autorisé fichier par fichier : la clé doit exister et correspondre à un verset connu."""
     if os.environ.get('CONFIRMATION') != 'REMPLACER': raise SystemExit('Refus : confirmation « REMPLACER » absente.')
     cles = [k.strip() for k in o.cles.split(',') if k.strip()]
-    if not cles or len(cles) > 60: raise SystemExit('Indiquer de 1 à 60 clés.')
+    if not cles or len(cles) > 50: raise SystemExit('Indiquer de 1 à 50 clés.')
     for cle in cles:  # contrôle de toutes les clés avant tout accès à R2
         if cle.startswith('fr/'): raise SystemExit(f'Refus : la Bible française n’est jamais modifiée ({cle}).')
         langue_cfg(cle.split('/')[0])
